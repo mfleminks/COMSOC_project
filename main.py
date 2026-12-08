@@ -82,9 +82,9 @@ class RankingSimulation:
         self.preference_generator = pref_distr(self.voters, self.alternatives)
         self.set_preferences()
 
-        self.vote_probs = np.array([.5 for voter in self.voters])
+        self.vote_probs = np.random.rand(self.num_voters)
         # This can go over the max distance, but in principle that's fine
-        self.tolerances = np.random.geometric(.25, num_voters)
+        self.tolerances = np.random.geometric(.2, num_voters)
 
         self.set_initial_delegations()
 
@@ -187,48 +187,57 @@ class RankingSimulation:
             # if delegate == voter:
             #     break
 
-            res += prob_to_reach * (1 - self.vote_probs[delegate]) * (tol - self.voter_distance(voter, delegate))
+            res += prob_to_reach * (self.vote_probs[delegate]) * (tol - self.voter_distance(voter, delegate))
             prob_to_reach *= (1 - self.vote_probs[delegate])
 
         return res
 
     def show_delegations(self):
-        G = nx.DiGraph()
-        G.add_edges_from(enumerate(self.delegations))
+        alternative_graph = nx.Graph()
+        alternative_graph.add_nodes_from(self.alternatives)
+
+        delegation_graph = nx.DiGraph()
+        delegation_graph.add_edges_from(enumerate(self.delegations))
 
         if isinstance(self.preference_generator, EuclidianGenerator):
             pos = self.preference_generator.voter_pos
         else:
-            pos = nx.spring_layout(G)
+            pos = nx.spring_layout(delegation_graph)
 
-        nx.draw(G, pos, cmap=plt.get_cmap('jet'))
-        nx.draw_networkx_labels(G, pos)
+        nx.draw(delegation_graph, pos, cmap=plt.get_cmap('jet'))
+        nx.draw_networkx_labels(delegation_graph, pos)
+
+        nx.draw(alternative_graph, self.preference_generator.alternative_pos, node_color='red')
 
         plt.show()
 
 
 def main():
-    # sim = RankingSimulation(100, 5, EuclidianGenerator)
+    sim = RankingSimulation(100, 10, EuclidianGenerator)
 
-    # print(Counter(kt_distance(p1, p2) for p1, p2 in combinations(sim.preferences, r=2)))
-    # print(sim.delegation_chains)
-
-    # sim.show_delegations()
-
-    # sim.do_better_response(None, True)
+    print(Counter(kt_distance(p1, p2) for p1, p2 in combinations(sim.preferences, r=2)))
+    print(sim.delegation_chains)
 
     # sim.show_delegations()
 
-    num_equilibrium = 0
-    sample_size = 50
-    for sample in range(sample_size):
-        try:
-            RankingSimulation(100, 5, EuclidianGenerator).do_better_response(None, False)
-            num_equilibrium += 1
-        except ValueError:
-            pass
+    sim.do_better_response(None, False)
 
-    print(f"{num_equilibrium} out of {sample_size} found an NE.")
+    for voter, chain in enumerate(sim.delegation_chains):
+        print(f"voter {voter} has delegation chain {chain}; distance to chain end is {sim.voter_distance(voter, chain[-1])} (tol={sim.tolerances[voter]})")
+        print(f"\t{sim.preferences[voter] = }")
+        print(f"\t{sim.preferences[chain[-1]] = }")
+    sim.show_delegations()
+
+    # num_equilibrium = 0
+    # sample_size = 50
+    # for sample in range(sample_size):
+    #     try:
+    #         RankingSimulation(100, 5, EuclidianGenerator).do_better_response(None, False)
+    #         num_equilibrium += 1
+    #     except ValueError:
+    #         pass
+
+    # print(f"{num_equilibrium} out of {sample_size} found an NE.")
 
 
 if __name__ == '__main__':
