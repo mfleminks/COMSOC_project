@@ -1,5 +1,5 @@
 from collections import Counter
-from itertools import combinations
+from itertools import combinations, count
 from functools import lru_cache
 import networkx as nx
 import matplotlib.pyplot as plt
@@ -18,11 +18,17 @@ class PreferenceGenerator:
 
 
 class ICGenerator(PreferenceGenerator):
+    """
+    Preference generator based on impartial culture.
+    """
     def generate(self, voter):
         return [self.alternatives[i] for i in np.random.permutation(len(self.voters))]
 
 
 class EuclidianGenerator(PreferenceGenerator):
+    """
+    Preference generator based on Euclidian distance.
+    """
     def __init__(self, voters, alternatives, ndims=2) -> None:
         super().__init__(voters, alternatives)
 
@@ -41,6 +47,11 @@ class EuclidianGenerator(PreferenceGenerator):
 
 
 def kt_distance(pref1, pref2):
+    """"
+    Kendall-Tau distance, equivalent to swap distance (apparently).
+    Calculated as the number of pairs that change relative ranking from one
+    preference to the other.
+    """
     ranks1 = {alt: r for r, alt in enumerate(pref1)}
     ranks2 = {alt: r for r, alt in enumerate(pref2)}
 
@@ -105,10 +116,57 @@ class RankingSimulation:
 
         return chains
 
-    def better_response(self):
-        while True:
+    def do_better_response(self, max_iter: int | None = None, verbose=False):
+        visited_profiles = set()
+
+        for step in range(max_iter) if max_iter is not None else count():
             for voter in self.voters:
-                ...
+                expected_utils = [self.expected_util(voter, chain) for chain in self.possible_delegation_chains(voter)]
+                best_response = np.argmax(expected_utils)
+
+                if expected_utils[best_response] > expected_utils[self.delegations[voter]]:
+                    if verbose:
+                        print(f"Iteration {step}: Voter {voter} switched from {self.delegations[voter]}(u={self.expected_util(voter, self.delegation_chains[voter])}) to {best_response}(u={self.expected_util(voter, self.delegation_chains[best_response])})")
+
+                    self.delegations[voter] = best_response
+
+                    if profile := tuple(self.delegations) in visited_profiles:
+                        raise ValueError("Loop detected in best-response dynamics")
+                    visited_profiles.add(tuple(self.delegations))
+
+                    # Improving mode found -> restart outer loop
+                    break
+            else:
+                # If no voter finds an improving move, end the better-response loop
+                break
+
+
+    def possible_delegation_chains(self, voter):
+        for delegate, chain in enumerate(self.delegation_chains):
+            if delegate == voter:
+                yield chain
+            else:
+                yield [delegate] + chain
+
+    def expected_util(self, voter: int, chain: list[int]) -> float:
+        """
+        Expected utility of `voter` if `chain` were their delegation chain.
+        If `voter` appears in the chain, the voter before them is taken as the endpoint.
+        """
+        tol = self.tolerances[voter]
+        # Voter has a distance of zero to themselves, so utility is always equal to tolerance when representing themselves
+        res = self.vote_probs[voter] * tol
+
+        prob_to_reach = 1 - self.vote_probs[voter]
+
+        for delegate in chain:
+            if delegate == voter:
+                break
+
+            res += prob_to_reach * (1 - self.vote_probs[delegate]) * (tol - self.voter_distance(voter, delegate))
+            prob_to_reach *= (1 - self.vote_probs[delegate])
+
+        return res
 
     def show_delegations(self):
         G = nx.DiGraph()
@@ -123,14 +181,27 @@ class RankingSimulation:
 
 
 def main():
-    sim = RankingSimulation(100, 5, EuclidianGenerator)
+    # sim = RankingSimulation(100, 5, EuclidianGenerator)
 
-    # for p1, p2 in combinations(sim.preferences, r=2):
-    #     print(kt_distance(p1, p2))
-    print(Counter(kt_distance(p1, p2) for p1, p2 in combinations(sim.preferences, r=2)))
-    print(sim.delegation_chains)
+    # print(Counter(kt_distance(p1, p2) for p1, p2 in combinations(sim.preferences, r=2)))
+    # print(sim.delegation_chains)
 
-    sim.show_delegations()
+    # # sim.show_delegations()
+
+    # sim.do_better_response(None, True)
+
+    # sim.show_delegations()
+
+    num_equilibrium = 0
+    sample_size = 100
+    for sample in range(sample_size):
+        try:
+            RankingSimulation(100, 5, EuclidianGenerator).do_better_response(None, False)
+            num_equilibrium += 1
+        except ValueError:
+            pass
+
+    print(f"{num_equilibrium} out of {sample_size} found an NE.")
 
 
 if __name__ == '__main__':
