@@ -105,22 +105,28 @@ class RankingSimulation:
 
         self.delegations = (self.vote_probs * util_if_delegate).argmax(axis=1)
 
-    @property
-    def delegation_chains(self):
+    def _delegation_chains(self, delegations: list[int]):
         chains = []
 
         for voter in self.voters:
-            chains.append([int(self.delegations[voter])])
-            while (next_delegate := int(self.delegations[chains[-1][-1]])) not in chains[-1]:
+            chains.append([voter])
+            while (next_delegate := int(delegations[chains[-1][-1]])) not in chains[-1]:
                 chains[-1].append(next_delegate)
 
         return chains
+
+    @property
+    def delegation_chains(self):
+        return self._delegation_chains(self.delegations)
 
     def do_better_response(self, max_iter: int | None = None, verbose=False):
         visited_profiles = set()
 
         for step in range(max_iter) if max_iter is not None else count():
-            for voter in self.voters:
+            voters = list(self.voters)
+            np.random.shuffle(voters)
+
+            for voter in voters:
                 expected_utils = [self.expected_util(voter, chain) for chain in self.possible_delegation_chains(voter)]
                 best_response = np.argmax(expected_utils)
 
@@ -134,19 +140,38 @@ class RankingSimulation:
                         raise ValueError("Loop detected in best-response dynamics")
                     visited_profiles.add(tuple(self.delegations))
 
-                    # Improving mode found -> restart outer loop
+                    # Improving move found -> restart outer loop
                     break
             else:
                 # If no voter finds an improving move, end the better-response loop
                 break
 
+        # visited_profiles = {}
+
+        # queue = [self.delegations]
+        # while True:
+        #     delegations = queue.pop()
+        #     improving_moves = []
+
+        #     for voter in self.voters:
+        #         chains = [delegate + chain if delegate != voter else chain for delegate, chain in enumerate(self._delegation_chains(delegations))]
+        #         expected_utils = [self.expected_util(voter, chain) for chain in chains]
+
+        #         current_util = expected_utils[voter]
+
+        #         improving_moves.extend(np.nonzero(expected_utils > np.array(current_util)))
+
+        #     queue.extend(improving_moves)
 
     def possible_delegation_chains(self, voter):
         for delegate, chain in enumerate(self.delegation_chains):
             if delegate == voter:
-                yield chain
+                yield [voter]
             else:
-                yield [delegate] + chain
+                try:
+                    yield [voter] + chain[:chain.index(voter)]
+                except ValueError:
+                    yield [voter] + chain
 
     def expected_util(self, voter: int, chain: list[int]) -> float:
         """
@@ -154,14 +179,13 @@ class RankingSimulation:
         If `voter` appears in the chain, the voter before them is taken as the endpoint.
         """
         tol = self.tolerances[voter]
-        # Voter has a distance of zero to themselves, so utility is always equal to tolerance when representing themselves
-        res = self.vote_probs[voter] * tol
 
-        prob_to_reach = 1 - self.vote_probs[voter]
+        res = 0
+        prob_to_reach = 1
 
         for delegate in chain:
-            if delegate == voter:
-                break
+            # if delegate == voter:
+            #     break
 
             res += prob_to_reach * (1 - self.vote_probs[delegate]) * (tol - self.voter_distance(voter, delegate))
             prob_to_reach *= (1 - self.vote_probs[delegate])
@@ -172,7 +196,10 @@ class RankingSimulation:
         G = nx.DiGraph()
         G.add_edges_from(enumerate(self.delegations))
 
-        pos = nx.spring_layout(G)
+        if isinstance(self.preference_generator, EuclidianGenerator):
+            pos = self.preference_generator.voter_pos
+        else:
+            pos = nx.spring_layout(G)
 
         nx.draw(G, pos, cmap=plt.get_cmap('jet'))
         nx.draw_networkx_labels(G, pos)
@@ -186,14 +213,14 @@ def main():
     # print(Counter(kt_distance(p1, p2) for p1, p2 in combinations(sim.preferences, r=2)))
     # print(sim.delegation_chains)
 
-    # # sim.show_delegations()
+    # sim.show_delegations()
 
     # sim.do_better_response(None, True)
 
     # sim.show_delegations()
 
     num_equilibrium = 0
-    sample_size = 100
+    sample_size = 50
     for sample in range(sample_size):
         try:
             RankingSimulation(100, 5, EuclidianGenerator).do_better_response(None, False)
