@@ -1,5 +1,5 @@
 from collections import Counter
-from itertools import combinations
+from itertools import combinations, count
 from functools import lru_cache
 import networkx as nx
 import matplotlib.pyplot as plt
@@ -41,13 +41,12 @@ class DefaultSimulation:
         self.x_distr = x_distr
         self.distance_metric = distance_metric
 
-        print(type(x_distr))
         self.pos_generator = x_distr(self.voters)
         self.set_pos()
 
         self.vote_probs = np.array([.5 for voter in self.voters])
         # This can go over the max distance, but in principle that's fine
-        self.tolerances = np.random.geometric(.25, num_voters)
+        self.tolerances = 0.25 * np.random.rand(num_voters)
 
         self.set_initial_delegations()
 
@@ -79,32 +78,115 @@ class DefaultSimulation:
 
         return chains
 
-    def better_response(self):
-        while True:
-            for voter in self.voters:
-                ...
+    def do_better_response(self, max_iter: int | None = None, verbose=False):
+        visited_profiles = set()
+
+        for step in range(max_iter) if max_iter is not None else count():
+            voters = list(self.voters)
+            np.random.shuffle(voters)
+            for voter in voters:
+                expected_utils = [self.expected_util(voter, chain) for chain in self.possible_delegation_chains(voter)]
+
+                # This version ignores potential delegates outside tolerance
+                # expected_utils = [self.expected_util(voter, chain) if chain is not None else -np.inf 
+                #                   for chain in self.possible_delegation_chains(voter)]
+
+                best_response = np.argmax(expected_utils)
+
+                if expected_utils[best_response] > expected_utils[self.delegations[voter]]:
+                    if verbose:
+                        if step % 50 == 0:
+                            print(f"Iteration {step}: Voter {voter} switched from {self.delegations[voter]}(u={self.expected_util(voter, self.delegation_chains[voter])}) to {best_response}(u={self.expected_util(voter, self.delegation_chains[best_response])})")
+
+                    self.delegations[voter] = best_response
+
+                    if profile := tuple(self.delegations) in visited_profiles:
+                        raise ValueError("Loop detected in best-response dynamics")
+                    visited_profiles.add(tuple(self.delegations))
+
+                    # Improving mode found -> restart outer loop
+                    break
+            else:
+                # If no voter finds an improving move, end the better-response loop
+                if verbose: print('Nash Equilibrium at step: ', step)
+                break
+
+
+    def possible_delegation_chains(self, voter):
+        for delegate, chain in enumerate(self.delegation_chains):
+            if delegate == voter:
+                yield [voter]
+            else:
+                try:
+                    yield [voter] + chain[:chain.index(voter)]
+                except ValueError:
+                    yield [voter] + chain
+            # elif self.voter_distance(voter, delegate) <= self.tolerances[voter]:
+            #     try:
+            #         yield [voter] + chain[:chain.index(voter)]
+            #     except ValueError:
+            #         yield [voter] + chain
+            # else:
+            #     yield None
+
+    def expected_util(self, voter: int, chain: list[int]) -> float:
+        """
+        Expected utility of `voter` if `chain` were their delegation chain.
+        If `voter` appears in the chain, the voter before them is taken as the endpoint.
+        """
+        tol = self.tolerances[voter]
+
+        res = 0
+        prob_to_reach = 1
+
+        for delegate in chain:
+            # if delegate == voter:
+            #     break
+
+            res += prob_to_reach * (self.vote_probs[delegate]) * (tol - self.voter_distance(voter, delegate))
+            prob_to_reach *= (1 - self.vote_probs[delegate])
+
+        return res
 
     def show_delegations(self):
         G = nx.DiGraph()
+        fig, ax = plt.subplots()
         G.add_edges_from(enumerate(self.delegations))
 
-        pos = nx.spring_layout(G)
+        pos = {i: [self.x[i], np.random.rand() * 0.2] for i in self.voters}
 
         nx.draw(G, pos, cmap=plt.get_cmap('jet'))
         nx.draw_networkx_labels(G, pos)
 
+        ax.set_aspect('equal')
         plt.show()
 
 
 def main():
+
     sim = DefaultSimulation(100, XPosGenerator)
 
-    # for p1, p2 in combinations(sim.preferences, r=2):
-    #     print(kt_distance(p1, p2))
-    # print(Counter(distance(p1, p2) for p1, p2 in combinations(sim.x, r=2)))
+    # print(Counter(kt_distance(p1, p2) for p1, p2 in combinations(sim.preferences, r=2)))
     print(sim.delegation_chains)
 
     sim.show_delegations()
+
+    sim.do_better_response(None, True)
+
+    sim.show_delegations()
+
+
+
+    # num_equilibrium = 0
+    # sample_size = 20
+    # for sample in range(sample_size):
+    #     try:
+    #         DefaultSimulation(100, XPosGenerator).do_better_response(None, False)
+    #         num_equilibrium += 1
+    #     except ValueError:
+    #         pass
+
+    # print(f"{num_equilibrium} out of {sample_size} found an NE.")
 
 
 if __name__ == '__main__':
