@@ -44,7 +44,7 @@ class DefaultSimulation:
         self.pos_generator = x_distr(self.voters)
         self.set_pos()
 
-        self.vote_probs = np.array([.5 for voter in self.voters])
+        self.vote_probs = np.random.rand(num_voters)
         # This can go over the max distance, but in principle that's fine
         self.tolerances = 0.25 * np.random.rand(num_voters)
 
@@ -85,11 +85,11 @@ class DefaultSimulation:
             voters = list(self.voters)
             np.random.shuffle(voters)
             for voter in voters:
-                expected_utils = [self.expected_util(voter, chain) for chain in self.possible_delegation_chains(voter)]
+                # expected_utils = [self.expected_util(voter, chain) for chain in self.possible_delegation_chains(voter)]
 
                 # This version ignores potential delegates outside tolerance
-                # expected_utils = [self.expected_util(voter, chain) if chain is not None else -np.inf 
-                #                   for chain in self.possible_delegation_chains(voter)]
+                expected_utils = [self.expected_util(voter, chain) if chain is not None else -np.inf 
+                                  for chain in self.possible_delegation_chains(voter)]
 
                 best_response = np.argmax(expected_utils)
 
@@ -116,18 +116,18 @@ class DefaultSimulation:
         for delegate, chain in enumerate(self.delegation_chains):
             if delegate == voter:
                 yield [voter]
-            else:
-                try:
-                    yield [voter] + chain[:chain.index(voter)]
-                except ValueError:
-                    yield [voter] + chain
-            # elif self.voter_distance(voter, delegate) <= self.tolerances[voter]:
+            # else:
             #     try:
             #         yield [voter] + chain[:chain.index(voter)]
             #     except ValueError:
             #         yield [voter] + chain
-            # else:
-            #     yield None
+            elif self.voter_distance(voter, delegate) <= self.tolerances[voter]:
+                try:
+                    yield [voter] + chain[:chain.index(voter)]
+                except ValueError:
+                    yield [voter] + chain
+            else:
+                yield None
 
     def expected_util(self, voter: int, chain: list[int]) -> float:
         """
