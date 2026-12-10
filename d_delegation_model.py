@@ -69,63 +69,37 @@ class DefaultSimulation:
 
     @property
     def delegation_chains(self):
+        """
+        chains[-1] : chain currently being built
+        chains[-1][-1] : last delegate in the chain
+        """
         chains = []
 
         for voter in self.voters:
+
             chains.append([int(self.delegations[voter])])
+            # extend chain until delegate already in chain
             while (next_delegate := int(self.delegations[chains[-1][-1]])) not in chains[-1]:
                 chains[-1].append(next_delegate)
 
         return chains
 
-    def do_better_response(self, max_iter: int | None = None, verbose=False):
-        visited_profiles = set()
-
-        for step in range(max_iter) if max_iter is not None else count():
-            voters = list(self.voters)
-            np.random.shuffle(voters)
-            for voter in voters:
-                # expected_utils = [self.expected_util(voter, chain) for chain in self.possible_delegation_chains(voter)]
-
-                # This version ignores potential delegates outside tolerance
-                expected_utils = [self.expected_util(voter, chain) if chain is not None else -np.inf 
-                                  for chain in self.possible_delegation_chains(voter)]
-
-                best_response = np.argmax(expected_utils)
-
-                if expected_utils[best_response] > expected_utils[self.delegations[voter]]:
-                    if verbose:
-                        if step % 50 == 0:
-                            print(f"Iteration {step}: Voter {voter} switched from {self.delegations[voter]}(u={self.expected_util(voter, self.delegation_chains[voter])}) to {best_response}(u={self.expected_util(voter, self.delegation_chains[best_response])})")
-
-                    self.delegations[voter] = best_response
-
-                    if profile := tuple(self.delegations) in visited_profiles:
-                        raise ValueError("Loop detected in best-response dynamics")
-                    visited_profiles.add(tuple(self.delegations))
-
-                    # Improving mode found -> restart outer loop
-                    break
-            else:
-                # If no voter finds an improving move, end the better-response loop
-                if verbose: print('Nash Equilibrium at step: ', step)
-                break
-
-
     def possible_delegation_chains(self, voter):
+        """
+        All possible delegation chains
+        - voter i first in the chain
+        - only delegations within tolerance
+        """
         for delegate, chain in enumerate(self.delegation_chains):
             if delegate == voter:
                 yield [voter]
-            # else:
-            #     try:
-            #         yield [voter] + chain[:chain.index(voter)]
-            #     except ValueError:
-            #         yield [voter] + chain
             elif self.voter_distance(voter, delegate) <= self.tolerances[voter]:
-                try:
-                    yield [voter] + chain[:chain.index(voter)]
-                except ValueError:
-                    yield [voter] + chain
+                full_chain = [voter, delegate]
+                for next_delegate in chain:
+                    if next_delegate in full_chain: # cycle
+                        break
+                    full_chain.append(next_delegate)
+                yield full_chain
             else:
                 yield None
 
@@ -147,6 +121,41 @@ class DefaultSimulation:
             prob_to_reach *= (1 - self.vote_probs[delegate])
 
         return res
+
+    def do_better_response(self, max_iter: int | None = None, verbose=False):
+        visited_profiles = set()
+
+        for step in range(max_iter) if max_iter is not None else count():
+            voters = list(self.voters)
+            np.random.shuffle(voters)
+            for voter in voters:
+                # expected_utils = [self.expected_util(voter, chain) for chain in self.possible_delegation_chains(voter)]
+
+                # This version ignores potential delegates outside tolerance
+                expected_utils = [self.expected_util(voter, chain) if chain is not None else -np.inf 
+                                  for chain in self.possible_delegation_chains(voter)]
+
+                best_response = np.argmax(expected_utils)
+
+                if expected_utils[best_response] > expected_utils[self.delegations[voter]]:
+                    if verbose:
+                        if step % 50 == 0:
+                            # better move
+                            print(f"Iteration {step}: Voter {voter} switched from {self.delegations[voter]}(u={expected_utils[self.delegations[voter]]:.5f}) to {best_response}(u={expected_utils[best_response]:.5f})")
+
+                    self.delegations[voter] = best_response
+
+                    if profile := tuple(self.delegations) in visited_profiles:
+                        raise ValueError("Loop detected in best-response dynamics")
+                    visited_profiles.add(tuple(self.delegations))
+
+                    # Improving mode found -> restart outer loop
+                    break
+            else:
+                # If no voter finds an improving move, end the better-response loop
+                if verbose: print('Nash Equilibrium at step: ', step)
+                break
+
 
     def show_delegations(self):
         G = nx.DiGraph()
