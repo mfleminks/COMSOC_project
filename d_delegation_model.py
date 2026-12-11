@@ -67,8 +67,7 @@ class DefaultSimulation:
 
         self.delegations = (self.vote_probs * util_if_delegate).argmax(axis=1)
 
-    @property
-    def delegation_chains(self):
+    def _delegation_chains(self, delegations: list[int]):
         """
         chains[-1] : chain currently being built
         chains[-1][-1] : last delegate in the chain
@@ -76,30 +75,31 @@ class DefaultSimulation:
         chains = []
 
         for voter in self.voters:
-
-            chains.append([int(self.delegations[voter])])
-            # extend chain until delegate already in chain
-            while (next_delegate := int(self.delegations[chains[-1][-1]])) not in chains[-1]:
+            chains.append([voter])
+            # extend chain until delegate is already in chain
+            while (next_delegate := int(delegations[chains[-1][-1]])) not in chains[-1]:
                 chains[-1].append(next_delegate)
 
         return chains
 
+    @property
+    def delegation_chains(self):
+        return self._delegation_chains(self.delegations)
+
     def possible_delegation_chains(self, voter):
         """
         All possible delegation chains
-        - voter i first in the chain
+        - voter i first in chain
         - only delegations within tolerance
         """
         for delegate, chain in enumerate(self.delegation_chains):
             if delegate == voter:
                 yield [voter]
             elif self.voter_distance(voter, delegate) <= self.tolerances[voter]:
-                full_chain = [voter, delegate]
-                for next_delegate in chain:
-                    if next_delegate in full_chain: # cycle
-                        break
-                    full_chain.append(next_delegate)
-                yield full_chain
+                try:
+                    yield [voter] + chain[:chain.index(voter)]
+                except ValueError:
+                    yield [voter] + chain
             else:
                 yield None
 
@@ -160,6 +160,7 @@ class DefaultSimulation:
     def preference_drift(self, voter):
         """
         Whenever there exists a shorter delegation chain that represents the voter's preferences better
+        (only delegations within tolerance)
         """
         current_chain = self.delegation_chains[voter]
         current_distance = self.voter_distance(voter, current_chain[-1])

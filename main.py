@@ -106,10 +106,15 @@ class RankingSimulation:
         self.delegations = (self.vote_probs * util_if_delegate).argmax(axis=1)
 
     def _delegation_chains(self, delegations: list[int]):
+        """
+        chains[-1] : chain currently being built
+        chains[-1][-1] : last delegate in the chain
+        """
         chains = []
 
         for voter in self.voters:
             chains.append([voter])
+            # extend chain until delegate is already in chain
             while (next_delegate := int(delegations[chains[-1][-1]])) not in chains[-1]:
                 chains[-1].append(next_delegate)
 
@@ -118,6 +123,35 @@ class RankingSimulation:
     @property
     def delegation_chains(self):
         return self._delegation_chains(self.delegations)
+
+    def possible_delegation_chains(self, voter):
+        for delegate, chain in enumerate(self.delegation_chains):
+            if delegate == voter:
+                yield [voter]
+            else:
+                try:
+                    yield [voter] + chain[:chain.index(voter)]
+                except ValueError:
+                    yield [voter] + chain
+
+    def expected_util(self, voter: int, chain: list[int]) -> float:
+        """
+        Expected utility of `voter` if `chain` were their delegation chain.
+        If `voter` appears in the chain, the voter before them is taken as the endpoint.
+        """
+        tol = self.tolerances[voter]
+
+        res = 0
+        prob_to_reach = 1
+
+        for delegate in chain:
+            # if delegate == voter:
+            #     break
+
+            res += prob_to_reach * (self.vote_probs[delegate]) * (tol - self.voter_distance(voter, delegate))
+            prob_to_reach *= (1 - self.vote_probs[delegate])
+
+        return res
 
     def do_better_response(self, max_iter: int | None = None, verbose=False):
         visited_profiles = set()
@@ -163,34 +197,6 @@ class RankingSimulation:
 
         #     queue.extend(improving_moves)
 
-    def possible_delegation_chains(self, voter):
-        for delegate, chain in enumerate(self.delegation_chains):
-            if delegate == voter:
-                yield [voter]
-            else:
-                try:
-                    yield [voter] + chain[:chain.index(voter)]
-                except ValueError:
-                    yield [voter] + chain
-
-    def expected_util(self, voter: int, chain: list[int]) -> float:
-        """
-        Expected utility of `voter` if `chain` were their delegation chain.
-        If `voter` appears in the chain, the voter before them is taken as the endpoint.
-        """
-        tol = self.tolerances[voter]
-
-        res = 0
-        prob_to_reach = 1
-
-        for delegate in chain:
-            # if delegate == voter:
-            #     break
-
-            res += prob_to_reach * (self.vote_probs[delegate]) * (tol - self.voter_distance(voter, delegate))
-            prob_to_reach *= (1 - self.vote_probs[delegate])
-
-        return res
 
     def show_delegations(self):
         alternative_graph = nx.Graph()
