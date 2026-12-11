@@ -157,6 +157,25 @@ class DefaultSimulation:
                 break
 
 
+    def preference_drift(self, voter):
+        """
+        Whenever there exists a shorter delegation chain that represents the voter's preferences better
+        """
+        current_chain = self.delegation_chains[voter]
+        current_distance = self.voter_distance(voter, current_chain[-1])
+
+        for delegate, chain in enumerate(self.possible_delegation_chains(voter)):
+            if chain is None or delegate == voter:
+                continue
+            alternative_distance = self.voter_distance(voter, chain[-1])
+
+            # only based on distance now
+            if alternative_distance < current_distance:
+                return True
+
+        return False
+
+
     def show_delegations(self):
         G = nx.DiGraph()
         fig, ax = plt.subplots()
