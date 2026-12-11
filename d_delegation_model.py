@@ -190,6 +190,58 @@ class DefaultSimulation:
         ax.set_aspect('equal')
         plt.show()
 
+def run_experiments(voter_counts, tolerance_ranges, instances, max_moves, seed=0, output_dir="experimental_results/ideology"):
+    np.random.seed(seed)
+    rows = []
+
+    for n in voter_counts:
+        for low, high in tolerance_ranges:
+            tolerance = np.random.uniform(low, high, n)
+            nash = nash_drift = repeated = move_count = components = 0, 
+            distances = []
+            edges = []
+
+            for _ in range(instances):
+                sim = DefaultSimulation(n, XPosGenerator, tolerance)
+
+                try:
+                    converged = sim.do_better_response(max_moves, verbose=False)
+                except ValueError:
+                    # loop
+                    repeated += 1
+                    continue   
+                if not converged:
+                    move_count += 1
+                    continue
+
+                nash += 1
+                chains = sim.delegation_chains
+
+                drift_voters = [voter for voter in sim.voters if sim.preference_drift(voter)]
+                nash_drift += bool(drift_voters)
+
+                for drift_voter in drift_voters:
+                    distances.append(sim.voter_distance(drift_voter, chains[drift_voter][-1])) # distance to endpoint
+                    edges.append(len(chains[drift_voter]) - 1) # number of edges
+
+                graph = nx.DiGraph()
+                graph.add_nodes_from(sim.voters)
+                graph.add_edges_from(enumerate(sim.delegations))
+                components += nx.number_weakly_connected_components(graph)
+
+            rows.append({
+                "seed": seed,
+                "n": n,
+                "max_moves": max_moves,
+                "tolerance_range": f"[{low} -- {high}]",
+                "nash_count": f"{nash}/{instances}",
+                "nash_drift": nash_drift,
+                "repeated_profile": f"{repeated}/{instances}",
+                "move_count": move_count,
+                "nash_drift_count": f"{nash_drift}/{nash}" if nash else None,
+                "avg_components": components / instances
+                # nog meer
+            })
 
 def main():
 
