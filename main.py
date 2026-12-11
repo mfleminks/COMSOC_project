@@ -198,6 +198,19 @@ class RankingSimulation:
         #     queue.extend(improving_moves)
 
 
+    def compute_cycles(self):
+        cycles = set()
+        chains = self.delegation_chains
+        for chain in chains:
+            # Check if end of a chain points to start
+            # Exclude self delegations
+            start, end = chain[0], chain[-1]
+            if start != end and len(chains[end]) > 1:
+                if chains[end][1] == start:
+                    cycles.add(frozenset(chain))
+
+        return cycles
+
     def show_delegations(self):
         alternative_graph = nx.Graph()
         alternative_graph.add_nodes_from(self.alternatives)
@@ -232,7 +245,13 @@ def main():
         print(f"voter {voter} has delegation chain {chain}; distance to chain end is {sim.voter_distance(voter, chain[-1])} (tol={sim.tolerances[voter]})")
         print(f"\t{sim.preferences[voter] = }")
         print(f"\t{sim.preferences[chain[-1]] = }")
+
+    cycles = sim.compute_cycles()
+    for cycle in cycles:
+        print(cycle)
+
     sim.show_delegations()
+
 
     # num_equilibrium = 0
     # sample_size = 50
