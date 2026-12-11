@@ -3,6 +3,8 @@ from itertools import combinations, count
 from functools import lru_cache
 import networkx as nx
 import matplotlib.pyplot as plt
+import csv
+from pathlib import Path
 
 import numpy as np
 import scipy as sp
@@ -46,7 +48,7 @@ class DefaultSimulation:
 
         self.vote_probs = np.random.rand(num_voters)
         # This can go over the max distance, but in principle that's fine
-        self.tolerances = 0.25 * np.random.rand(num_voters)
+        self.tolerances = 0.25 * np.random.rand(num_voters) if tolerance_distr is None else np.array(tolerance_distr(num_voters))
 
         self.set_initial_delegations()
 
@@ -125,7 +127,7 @@ class DefaultSimulation:
     def do_better_response(self, max_iter: int | None = None, verbose=False):
         visited_profiles = set()
 
-        for step in range(max_iter) if max_iter is not None else count():
+        for step in range(max_iter + 1) if max_iter is not None else count():
             voters = list(self.voters)
             np.random.shuffle(voters)
             for voter in voters:
@@ -154,7 +156,9 @@ class DefaultSimulation:
             else:
                 # If no voter finds an improving move, end the better-response loop
                 if verbose: print('Nash Equilibrium at step: ', step)
-                break
+                return True
+
+        return False
 
 
     def preference_drift(self, voter):
@@ -190,19 +194,96 @@ class DefaultSimulation:
         ax.set_aspect('equal')
         plt.show()
 
+def run_experiments(voter_counts, tolerance_ranges, instances, max_moves, seed=0, output_dir="experimental_results/ideology"):
+    np.random.seed(seed)
+    rows = []
+
+    for n in voter_counts:
+        for low, high in tolerance_ranges:
+            tolerance = np.random.uniform(low, high, n)
+            nash, nash_drift, repeated, move_count, components = 0, 0, 0, 0, 0 
+            distances = []
+            edges = []
+
+            for _ in range(instances):
+                sim = DefaultSimulation(n, XPosGenerator, tolerance_distr=lambda size: np.random.uniform(low, high, size))
+
+                try:
+                    converged = sim.do_better_response(max_moves, verbose=False)
+                except ValueError:
+                    # loop
+                    repeated += 1
+                    continue   
+                if not converged:
+                    move_count += 1
+                    continue
+
+                nash += 1
+                chains = sim.delegation_chains
+
+                drift_voters = [voter for voter in sim.voters if sim.preference_drift(voter)]
+                nash_drift += bool(drift_voters)
+
+                for drift_voter in drift_voters:
+                    distances.append(sim.voter_distance(drift_voter, chains[drift_voter][-1])) # distance to endpoint
+                    edges.append(len(chains[drift_voter]) - 1) # number of edges
+
+                graph = nx.DiGraph()
+                graph.add_nodes_from(sim.voters)
+                graph.add_edges_from(enumerate(sim.delegations))
+                components += nx.number_weakly_connected_components(graph)
+
+            rows.append({
+                "seed": seed,
+                "n": n,
+                "max_moves": max_moves,
+                "tolerance_range": f"[{low} -- {high}]",
+                "repeated_profile": f"{repeated}/{instances}",
+                "nash_count": f"{nash}/{instances}",
+                "nash_drift_count": f"{nash_drift}/{nash}" if nash else None,
+                "avg_drift_per_nash" : len(distances) / nash if nash else None,
+                "avg_drift_distance" : np.mean(distances) if distances else None,
+                "avg_drift_edges" : np.mean(edges) if edges else None,
+                "move_limit_reached" : f"{move_count}/{instances}",
+                "avg_components": components / nash if nash else None,
+                "avg_drifters_per_component": len(distances) / components if components else None,
+                # nog meer?
+            })
+
+            print(f"n={n}, tolerance=[{low} -- {high}]: {nash}/{instances} have NE, {nash_drift}/{nash} have drift")
+
+    output = Path(output_dir) / "iodology.csv"
+    output.parent.mkdir(parents=True, exist_ok=True)
+
+    with output.open("w", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=rows[0].keys())
+        writer.writeheader()
+        writer.writerows(rows)
+    print(f"Results written to {output}")
+
+    return rows
+
+
 
 def main():
 
     sim = DefaultSimulation(100, XPosGenerator)
 
     # print(Counter(kt_distance(p1, p2) for p1, p2 in combinations(sim.preferences, r=2)))
-    print(sim.delegation_chains)
+    #print(sim.delegation_chains)
 
-    sim.show_delegations()
+    #sim.show_delegations()
 
-    sim.do_better_response(None, True)
+    #sim.do_better_response(None, True)
 
-    sim.show_delegations()
+    #sim.show_delegations()
+
+    voter_counts = [20, 50, 100]
+    tolerance_ranges = [(0, 0.25), (0.25, 0.5), (0.5, 0.75), (0.75, 1.0)]
+    instances = 100
+    max_moves = 10000
+
+    run_experiments(voter_counts, tolerance_ranges, instances, max_moves)
 
 
 
