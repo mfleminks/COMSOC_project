@@ -1,6 +1,9 @@
 from collections import Counter
-from itertools import combinations, count
+import csv
+from itertools import combinations, count, product
 from functools import lru_cache
+from pathlib import Path
+from typing import Any
 import networkx as nx
 import matplotlib.pyplot as plt
 
@@ -117,7 +120,7 @@ class RankingSimulation:
                  num_alternatives: int,
                  pref_distr: type[PreferenceGenerator],
                  distance_metric=kt_distance,
-                 tolerance_distr=None  # TODO function returning np.NDArray
+                 tolerance_distr=sp.stats.uniform
     ) -> None:
         self.num_voters = num_voters
         self.num_alternatives = num_alternatives
@@ -132,7 +135,8 @@ class RankingSimulation:
 
         self.vote_probs = np.random.rand(self.num_voters)
         # This can go over the max distance, but in principle that's fine
-        self.tolerances = np.random.geometric(.2, num_voters)
+        # self.tolerances = np.random.geometric(.2, num_voters)
+        self.tolerances = tolerance_distr.rvs(size=num_voters)
 
         self.set_initial_delegations()
 
@@ -226,8 +230,11 @@ class RankingSimulation:
                     break
             else:
                 # If no voter finds an improving move, end the better-response loop
-                break
+                return True
 
+        return False
+
+        # WIP: more exhaustive search
         # visited_profiles = {}
 
         # queue = [self.delegations]
@@ -274,43 +281,146 @@ class RankingSimulation:
         nx.draw(delegation_graph, pos, cmap=plt.get_cmap('jet'))
         nx.draw_networkx_labels(delegation_graph, pos)
 
-        nx.draw(alternative_graph, self.preference_generator.alternative_pos, node_color='red')
+        if isinstance(self.preference_generator, EuclidianGenerator):
+            nx.draw(alternative_graph, self.preference_generator.alternative_pos, node_color='red')
 
         plt.show()
 
+    def preference_drift(self, voter):
+        """
+        Whenever there exists a chain whose farthest delegate is closer than the current chain's farthest delegate.
+        """
+        current_chain = self.delegation_chains[voter]
+        current_max_distance = max(self.voter_distance(voter, delegate) for delegate in current_chain)
+
+        for delegate, chain in enumerate(self.possible_delegation_chains(voter)):
+            if chain is None or delegate == voter:
+                continue
+
+            alternative_max_distance = max(self.voter_distance(voter, delegate) for delegate in chain)
+            # only based on distance now
+            if alternative_max_distance < current_max_distance:
+                return True
+
+        return False
+
+
+def run_experiments(
+        voter_counts: list[int],
+        alternative_counts: list[int],
+        max_tolerance_fracs: list[float],
+        num_instances: int,
+        max_moves: int,
+        seeds: list[int],
+        output_dir="experimental_results/preferences",
+        output_file="results.csv",
+):
+    rows = []
+
+    for seed, voter_count, alternative_count, max_tolerance_frac in product(seeds, voter_counts, alternative_counts, max_tolerance_fracs):
+        np.random.seed(seed)
+
+        max_kt_dist = alternative_count * (alternative_count - 1) / 2
+        max_tolerance = max_tolerance_frac * max_kt_dist
+        tolerance_distr = sp.stats.uniform(scale=max_tolerance)
+
+        nash, nash_drift, repeated, limit_reached, components = 0, 0, 0, 0, 0
+        distances = []
+        edges = []
+
+        for instance in range(num_instances):
+            sim = RankingSimulation(
+                num_voters=voter_count,
+                num_alternatives=alternative_count,
+                pref_distr=EuclidianGenerator,
+                tolerance_distr=tolerance_distr
+            )
+
+            try:
+                converged = sim.do_better_response(max_moves, verbose=False)
+            except ValueError:
+                # loop
+                repeated += 1
+                continue
+            if not converged: # no best response found within limit
+                limit_reached += 1
+                continue
+
+            nash += 1
+            chains = sim.delegation_chains
+
+            drift_voters = [voter for voter in sim.voters if sim.preference_drift(voter)]
+            nash_drift += bool(drift_voters)
+
+            for drift_voter in drift_voters:
+                distances.append(sim.voter_distance(drift_voter, chains[drift_voter][-1])) # distance to endpoint
+                edges.append(len(chains[drift_voter]) - 1) # number of edges
+
+            graph = nx.DiGraph()
+            graph.add_nodes_from(sim.voters)
+            graph.add_edges_from(enumerate(sim.delegations))
+            components += nx.number_weakly_connected_components(graph) # number of separated groups
+
+        rows.append({
+            "seed":                         seed,
+            "n":                            voter_count,
+            "max_moves":                    max_moves,
+            "max_tolerance":                max_tolerance,
+            "repeated_profiles":            repeated,
+            "nash_count":                   nash,
+            "nash_drift_count":             nash_drift,
+            "avg_drift_per_nash":           len(distances) / nash       if nash else None,
+            "avg_drift_distance":           np.mean(distances)          if distances else None,
+            "avg_drift_edges":              np.mean(edges)              if edges else None,
+            "limit_reached":                limit_reached,
+            "avg_components":               components / nash           if nash else None,
+            "avg_drifters_per_component":   len(distances) / components if components else None,
+            # nog meer?
+        })
+
+        print(f"n={voter_count}, m={alternative_count}, tolerance=[0 -- {max_tolerance:.2f}]: {nash}/{num_instances} have NE, {nash_drift}/{nash} have drift")
+
+    output = Path(output_dir) / output_file
+    output.parent.mkdir(parents=True, exist_ok=True)
+
+    with output.open("w", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=rows[0].keys())
+        writer.writeheader()
+        writer.writerows(rows)
+    print(f"Results written to {output}")
+
+    return rows
+
 
 def main():
-    sim = RankingSimulation(100, 10, EuclidianGenerator)
+    # sim = RankingSimulation(100, 10, EuclidianGenerator)
 
-    print(Counter(kt_distance(p1, p2) for p1, p2 in combinations(sim.preferences, r=2)))
-    print(sim.delegation_chains)
+    # print(Counter(kt_distance(p1, p2) for p1, p2 in combinations(sim.preferences, r=2)))
+    # print(sim.delegation_chains)
+
+    # # sim.show_delegations()
+
+    # sim.do_better_response(None, False)
+
+    # for voter, chain in enumerate(sim.delegation_chains):
+    #     print(f"voter {voter} has delegation chain {chain}; distance to chain end is {sim.voter_distance(voter, chain[-1])} (tol={sim.tolerances[voter]})")
+    #     print(f"\t{sim.preferences[voter] = }")
+    #     print(f"\t{sim.preferences[chain[-1]] = }")
+
+    # cycles = sim.compute_cycles()
+    # for cycle in cycles:
+    #     print(cycle)
 
     # sim.show_delegations()
 
-    sim.do_better_response(None, False)
-
-    for voter, chain in enumerate(sim.delegation_chains):
-        print(f"voter {voter} has delegation chain {chain}; distance to chain end is {sim.voter_distance(voter, chain[-1])} (tol={sim.tolerances[voter]})")
-        print(f"\t{sim.preferences[voter] = }")
-        print(f"\t{sim.preferences[chain[-1]] = }")
-
-    cycles = sim.compute_cycles()
-    for cycle in cycles:
-        print(cycle)
-
-    sim.show_delegations()
-
-
-    # num_equilibrium = 0
-    # sample_size = 50
-    # for sample in range(sample_size):
-    #     try:
-    #         RankingSimulation(100, 5, EuclidianGenerator).do_better_response(None, False)
-    #         num_equilibrium += 1
-    #     except ValueError:
-    #         pass
-
-    # print(f"{num_equilibrium} out of {sample_size} found an NE.")
+    run_experiments(
+        voter_counts=[10, 20, 50, 100, 200],
+        alternative_counts=[2, 3, 4, 5, 10, 20],
+        max_tolerance_fracs=np.linspace(0.05, 0.75, 15),
+        num_instances=100,
+        max_moves=10_000,
+        seeds = list(range(5)),
+    )
 
 
 if __name__ == '__main__':
