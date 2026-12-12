@@ -5,7 +5,9 @@ import networkx as nx
 import matplotlib.pyplot as plt
 
 import numpy as np
+import numpy.typing as npt
 import scipy as sp
+import prefsampling as ps
 
 
 class PreferenceGenerator:
@@ -22,7 +24,7 @@ class ICGenerator(PreferenceGenerator):
     Preference generator based on impartial culture.
     """
     def generate(self, voter):
-        return [self.alternatives[i] for i in np.random.permutation(len(self.voters))]
+        return [self.alternatives[i] for i in np.random.permutation(len(self.alternatives))]
 
 
 class EuclidianGenerator(PreferenceGenerator):
@@ -44,6 +46,52 @@ class EuclidianGenerator(PreferenceGenerator):
         alt_dist = [(a, np.linalg.norm(pos - apos)) for a, apos in self.alternative_pos.items()]
 
         return [a for a, apos in sorted(alt_dist, key=lambda p: p[1])]
+
+
+class MallowsGenerator(PreferenceGenerator):
+    """
+    Preference generator based on Mallow's model, with support for the multimodal version.
+
+    Parameters
+    ----------
+    voters : list
+        The list of voters
+    alternatives : list
+        The list of alternatives
+    dispersion_coefficient : float
+        The parameter `phi` in Mallow's model. The probability of a preference
+        being selected is proportional to `phi**d`, where d is the KT distance
+        between the preference and central vote. Must be between 0 and 1.
+    central_votes : list[list[int]], optional
+        A list of central votes for the multimodal model.
+        If this is not provided, the generator defaults to the unimodal model with central vote `[0..len(alternatives) - 1]`
+    central_vote_weights : list[float], optional
+        The relative weights with which the central votes are selected as the basis for the model.
+        If not specified, all central votes receive equal weights.
+        The generator normalizes these into a probability distribution.
+        This parameter is ignored if `central_votes` is not specified.
+        A `ValueError` is raised if the lengths of both lists don't match.
+    """
+    def __init__(self,
+                 voters,
+                 alternatives,
+                 dispersion_coefficient,
+                 central_votes: list[list[int]] | None = None,
+                 central_vote_weights: list[float] | None = None
+    ) -> None:
+        super().__init__(voters, alternatives)
+
+        self.dispersion_coefficient = dispersion_coefficient
+
+        self.central_votes = central_votes if central_votes is not None else [list(range(len(alternatives)))]
+        _central_vote_weights = np.array(central_vote_weights) if central_vote_weights is not None else np.ones(len(self.central_votes))
+        self.central_vote_probabilities = _central_vote_weights / _central_vote_weights.sum()
+
+    def generate(self, voter):
+        central_vote_idx = np.random.choice(len(self.central_votes), p=self.central_vote_probabilities)
+
+        # return [self.alternatives[i] for i in self.preferences[voter]]
+        return [self.alternatives[i] for i in ps.ordinal.mallows(1, len(self.alternatives), self.dispersion_coefficient, central_vote=self.central_votes[central_vote_idx])]
 
 
 def kt_distance(pref1, pref2):
