@@ -164,6 +164,7 @@ class DefaultSimulation:
     def preference_drift(self, voter):
         """
         Whenever there exists a chain whose farthest delegate is closer than the current chain's farthest delegate.
+        - if both chains are already within tolerance, not considered drift
         """
         current_chain = self.delegation_chains[voter]
         current_max_distance = max(self.voter_distance(voter, delegate) for delegate in current_chain)
@@ -173,8 +174,9 @@ class DefaultSimulation:
                 continue
 
             alternative_max_distance = max(self.voter_distance(voter, delegate) for delegate in chain)
-            # only based on distance now
-            if alternative_max_distance < current_max_distance:
+            # not drift if both chains are already within tolerance
+            if (alternative_max_distance < current_max_distance 
+                and current_max_distance > self.tolerances[voter]):
                 return True
 
         return False
@@ -251,7 +253,7 @@ def run_experiments(voter_counts, tolerance_ranges, instances, max_moves, seed=0
 
             print(f"n={n}, tolerance=[{low} -- {high}]: {nash}/{instances} have NE, {nash_drift}/{nash} have drift")
 
-    output = Path(output_dir) / "iodology.csv"
+    output = Path(output_dir) / "ideology_more_n_bigger_tol_ranges.csv"
     output.parent.mkdir(parents=True, exist_ok=True)
 
     with output.open("w", newline="") as f:
@@ -270,32 +272,18 @@ def main():
 
     # print(Counter(kt_distance(p1, p2) for p1, p2 in combinations(sim.preferences, r=2)))
     #print(sim.delegation_chains)
-
     #sim.show_delegations()
-
     #sim.do_better_response(None, True)
-
     #sim.show_delegations()
 
-    voter_counts = [20, 50, 100]
-    tolerance_ranges = [(0, 0.25), (0.25, 0.5), (0.5, 0.75), (0.75, 1.0)]
+    voter_counts = [25, 50, 75, 100, 125]
+    #tolerance_ranges = [(0, 0.25), (0.25, 0.5), (0.5, 0.75), (0.75, 1.0)]
+    tolerance_ranges = [(0, 0.1), (0, 0.2), (0, 0.3), (0, 0.5), (0, 0.6), (0, 0.7), (0, 0.75)]
+
     instances = 100
     max_moves = 10000
 
     run_experiments(voter_counts, tolerance_ranges, instances, max_moves)
-
-
-
-    # num_equilibrium = 0
-    # sample_size = 20
-    # for sample in range(sample_size):
-    #     try:
-    #         DefaultSimulation(100, XPosGenerator).do_better_response(None, False)
-    #         num_equilibrium += 1
-    #     except ValueError:
-    #         pass
-
-    # print(f"{num_equilibrium} out of {sample_size} found an NE.")
 
 
 if __name__ == '__main__':
