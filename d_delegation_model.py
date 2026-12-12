@@ -163,19 +163,18 @@ class DefaultSimulation:
 
     def preference_drift(self, voter):
         """
-        Whenever there exists a shorter delegation chain that represents the voter's preferences better
-        (only delegations within tolerance)
+        Whenever there exists a chain whose farthest delegate is closer than the current chain's farthest delegate.
         """
         current_chain = self.delegation_chains[voter]
-        current_distance = self.voter_distance(voter, current_chain[-1])
+        current_max_distance = max(self.voter_distance(voter, delegate) for delegate in current_chain)
 
         for delegate, chain in enumerate(self.possible_delegation_chains(voter)):
             if chain is None or delegate == voter:
                 continue
-            alternative_distance = self.voter_distance(voter, chain[-1])
 
+            alternative_max_distance = max(self.voter_distance(voter, delegate) for delegate in chain)
             # only based on distance now
-            if alternative_distance < current_distance:
+            if alternative_max_distance < current_max_distance:
                 return True
 
         return False
@@ -201,7 +200,7 @@ def run_experiments(voter_counts, tolerance_ranges, instances, max_moves, seed=0
     for n in voter_counts:
         for low, high in tolerance_ranges:
             tolerance = np.random.uniform(low, high, n)
-            nash, nash_drift, repeated, move_count, components = 0, 0, 0, 0, 0 
+            nash, nash_drift, repeated, limit_reached, components = 0, 0, 0, 0, 0 
             distances = []
             edges = []
 
@@ -214,8 +213,8 @@ def run_experiments(voter_counts, tolerance_ranges, instances, max_moves, seed=0
                     # loop
                     repeated += 1
                     continue   
-                if not converged:
-                    move_count += 1
+                if not converged: # no best response found within limit
+                    limit_reached += 1
                     continue
 
                 nash += 1
@@ -231,7 +230,7 @@ def run_experiments(voter_counts, tolerance_ranges, instances, max_moves, seed=0
                 graph = nx.DiGraph()
                 graph.add_nodes_from(sim.voters)
                 graph.add_edges_from(enumerate(sim.delegations))
-                components += nx.number_weakly_connected_components(graph)
+                components += nx.number_weakly_connected_components(graph) # number of separated groups
 
             rows.append({
                 "seed": seed,
@@ -240,12 +239,12 @@ def run_experiments(voter_counts, tolerance_ranges, instances, max_moves, seed=0
                 "tolerance_range": f"[{low} -- {high}]",
                 "repeated_profile": f"{repeated}/{instances}",
                 "nash_count": f"{nash}/{instances}",
-                "nash_drift_count": f"{nash_drift}/{nash}" if nash else None,
-                "avg_drift_per_nash" : len(distances) / nash if nash else None,
-                "avg_drift_distance" : np.mean(distances) if distances else None,
-                "avg_drift_edges" : np.mean(edges) if edges else None,
-                "move_limit_reached" : f"{move_count}/{instances}",
-                "avg_components": components / nash if nash else None,
+                "nash_drift_count": f"{nash_drift}/{nash}"      if nash else None,
+                "avg_drift_per_nash" : len(distances) / nash    if nash else None,
+                "avg_drift_distance" : np.mean(distances)       if distances else None,
+                "avg_drift_edges" : np.mean(edges)              if edges else None,
+                "limit_reached" : f"{limit_reached}/{instances}",
+                "avg_components": components / nash             if nash else None,
                 "avg_drifters_per_component": len(distances) / components if components else None,
                 # nog meer?
             })
