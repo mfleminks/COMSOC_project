@@ -1,4 +1,4 @@
-from collections import Counter
+from collections import Counter, defaultdict
 from itertools import combinations, count
 from functools import lru_cache
 import networkx as nx
@@ -125,7 +125,7 @@ class DefaultSimulation:
         return res
 
     def do_better_response(self, max_iter: int | None = None, verbose=False):
-        visited_profiles = set()
+        visited_profiles = defaultdict(int)
 
         for step in range(max_iter + 1) if max_iter is not None else count():
             voters = list(self.voters)
@@ -140,6 +140,11 @@ class DefaultSimulation:
                 best_response = np.argmax(expected_utils)
 
                 if expected_utils[best_response] > expected_utils[self.delegations[voter]]:
+                    if step == max_iter:
+                        if verbose:
+                            print("No Nash Equilibrium found within move limit")
+                        return False
+
                     if verbose:
                         if step % 50 == 0:
                             # better move
@@ -147,9 +152,10 @@ class DefaultSimulation:
 
                     self.delegations[voter] = best_response
 
-                    if profile := tuple(self.delegations) in visited_profiles:
+                    profile = tuple(self.delegations)
+                    if visited_profiles[profile] > 10:
                         raise ValueError("Loop detected in best-response dynamics")
-                    visited_profiles.add(tuple(self.delegations))
+                    visited_profiles[profile] += 1
 
                     # Improving mode found -> restart outer loop
                     break
@@ -202,7 +208,7 @@ def run_experiments(voter_counts, tolerance_ranges, instances, max_moves, seed=0
     for n in voter_counts:
         for low, high in tolerance_ranges:
             tolerance = np.random.uniform(low, high, n)
-            nash, nash_drift, repeated, limit_reached, components = 0, 0, 0, 0, 0 
+            nash, nash_drift, repeated, limit_reached, components = 0, 0, 0, 0, 0
             distances = []
             edges = []
 
@@ -214,7 +220,9 @@ def run_experiments(voter_counts, tolerance_ranges, instances, max_moves, seed=0
                 except ValueError:
                     # loop
                     repeated += 1
-                    continue   
+
+                converged = sim.do_better_response(max_moves, verbose=False)
+
                 if not converged: # no best response found within limit
                     limit_reached += 1
                     continue
@@ -226,8 +234,9 @@ def run_experiments(voter_counts, tolerance_ranges, instances, max_moves, seed=0
                 nash_drift += bool(drift_voters)
 
                 for drift_voter in drift_voters:
-                    distances.append(sim.voter_distance(drift_voter, chains[drift_voter][-1])) # distance to endpoint
-                    edges.append(len(chains[drift_voter]) - 1) # number of edges
+                    chain_distances = [sim.voter_distance(drift_voter, delegate) for delegate in chains[drift_voter]]
+                    distances.append(max(chain_distances)) # distance to farthest delegate
+                    edges.append(int(np.argmax(chain_distances))) # number of edges from voter to farthest delegate
 
                 graph = nx.DiGraph()
                 graph.add_nodes_from(sim.voters)
@@ -243,12 +252,11 @@ def run_experiments(voter_counts, tolerance_ranges, instances, max_moves, seed=0
                 "nash_count": f"{nash}/{instances}",
                 "nash_drift_count": f"{nash_drift}/{nash}"      if nash else None,
                 "avg_drift_per_nash" : len(distances) / nash    if nash else None,
-                "avg_drift_distance" : np.mean(distances)       if distances else None,
-                "avg_drift_edges" : np.mean(edges)              if edges else None,
+                "avg_drift_distance_to_farthest" : np.mean(distances)       if distances else None,
+                "avg_drift_edges_to_farthest" : np.mean(edges)              if edges else None,
                 "limit_reached" : f"{limit_reached}/{instances}",
                 "avg_components": components / nash             if nash else None,
                 "avg_drifters_per_component": len(distances) / components if components else None,
-                # nog meer?
             })
 
             print(f"n={n}, tolerance=[{low} -- {high}]: {nash}/{instances} have NE, {nash_drift}/{nash} have drift")
@@ -280,7 +288,7 @@ def main():
     #tolerance_ranges = [(0, 0.25), (0.25, 0.5), (0.5, 0.75), (0.75, 1.0)]
     tolerance_ranges = [(0, 0.1), (0, 0.2), (0, 0.3), (0, 0.5), (0, 0.6), (0, 0.7), (0, 0.75)]
 
-    instances = 100
+    instances = 100 
     max_moves = 10000
 
     run_experiments(voter_counts, tolerance_ranges, instances, max_moves)

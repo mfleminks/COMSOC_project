@@ -1,5 +1,5 @@
 import argparse
-from collections import Counter
+from collections import Counter, defaultdict
 import csv
 from itertools import combinations, count, product, repeat
 from functools import lru_cache, partial
@@ -251,7 +251,7 @@ class RankingSimulation:
         if seed is not None:
             np.random.seed(seed)
 
-        visited_profiles = set()
+        visited_profiles = defaultdict(int)
 
         for step in range(max_iter) if max_iter is not None else count():
             voters = list(self.voters)
@@ -264,14 +264,17 @@ class RankingSimulation:
                 best_response = np.argmax(expected_utils)
 
                 if expected_utils[best_response] > expected_utils[self.delegations[voter]]:
-                    # if verbose:
-                    #     print(f"Iteration {step}: Voter {voter} switched from {self.delegations[voter]}(u={self.expected_util(voter, self.delegation_chains[voter])}) to {best_response}(u={self.expected_util(voter, self.delegation_chains[best_response])})")
-
+                    if step == max_iter:
+                        if verbose:
+                            print("No Nash Equilibrium found within move limit")
+                        return False
+                    
                     self.delegations[voter] = best_response
 
-                    if profile := tuple(self.delegations) in visited_profiles:
+                    profile = tuple(self.delegations)
+                    if visited_profiles[profile] > 10:
                         raise ValueError("Loop detected in best-response dynamics")
-                    visited_profiles.add(tuple(self.delegations))
+                    visited_profiles[profile] += 1
 
                     # Improving move found -> restart outer loop
                     break
@@ -366,6 +369,9 @@ def single_experiment(sim: RankingSimulation, max_moves: int, seed=42):
         # loop
         repeated += 1
         return nash, nash_drift, repeated, limit_reached, components, distances, edges
+
+    converged = sim.do_better_response(max_moves, verbose=False)
+
     if not converged: # no best response found within limit
         limit_reached += 1
         return nash, nash_drift, repeated, limit_reached, components, distances, edges
@@ -377,9 +383,11 @@ def single_experiment(sim: RankingSimulation, max_moves: int, seed=42):
     nash_drift += bool(drift_voters)
 
     for drift_voter in drift_voters:
-        distances.append(sim.voter_distance(drift_voter, chains[drift_voter][-1])) # distance to endpoint
-        edges.append(len(chains[drift_voter]) - 1) # number of edges
+        chain_distances = [sim.voter_distance(drift_voter, delegate) for delegate in chains[drift_voter]]
+        distances.append(max(chain_distances)) # distance to farthest delegate
+        edges.append(int(np.argmax(chain_distances))) # number of edges from voter to farthest delegate
 
+        
     graph = nx.DiGraph()
     graph.add_nodes_from(sim.voters)
     graph.add_edges_from(enumerate(sim.delegations))
@@ -461,8 +469,8 @@ def run_experiments(
             "nash_count":                   nash,
             "nash_drift_count":             nash_drift,
             "avg_drift_per_nash":           len(distances) / nash       if nash else None,
-            "avg_drift_distance":           np.mean(distances)          if distances else None,
-            "avg_drift_edges":              np.mean(edges)              if edges else None,
+            "avg_drift_distance_to_farthest":           np.mean(distances)          if distances else None,
+            "avg_drift_edges_to_farthest":              np.mean(edges)              if edges else None,
             "limit_reached":                limit_reached,
             "avg_components":               components / nash           if nash else None,
             "avg_drifters_per_component":   len(distances) / components if components else None,
