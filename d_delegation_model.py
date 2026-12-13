@@ -220,8 +220,7 @@ def run_experiments(voter_counts, tolerance_ranges, instances, max_moves, seed=0
                 except ValueError:
                     # loop
                     repeated += 1
-
-                converged = sim.do_better_response(max_moves, verbose=False)
+                    continue
 
                 if not converged: # no best response found within limit
                     limit_reached += 1
@@ -261,7 +260,7 @@ def run_experiments(voter_counts, tolerance_ranges, instances, max_moves, seed=0
 
             print(f"n={n}, tolerance=[{low} -- {high}]: {nash}/{instances} have NE, {nash_drift}/{nash} have drift")
 
-    output = Path(output_dir) / "ideology_more_n_bigger_tol_ranges.csv"
+    output = Path(output_dir) / "ideology_correct_distance.csv"
     output.parent.mkdir(parents=True, exist_ok=True)
 
     with output.open("w", newline="") as f:

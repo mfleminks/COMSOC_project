@@ -1,4 +1,4 @@
-seed,n,max_moves,tolerance_range,repeated_profile,nash_count,nash_drift_count,avg_drift_per_nash,avg_drift_distance,avg_drift_edges,limit_reached,avg_components,avg_drifters_per_component
+seed,n,max_moves,tolerance_range,repeated_profile,nash_count,nash_drift_count,avg_drift_per_nash,avg_drift_distance_to_farthest,avg_drift_edges_to_farthest,limit_reached,avg_components,avg_drifters_per_component
 0,25,10000,[0 -- 0.25],1/100,99/100,58/99,1.02020202020202,0.12265384812731178,4.524752475247524,0/100,7.212121212121212,0.14145658263305322
 0,25,10000,[0.25 -- 0.5],1/100,99/100,23/99,0.37373737373737376,0.36100320175154016,10.972972972972974,0/100,3.080808080808081,0.12131147540983607
 0,25,10000,[0.5 -- 0.75],0/100,100/100,4/100,0.05,0.5629276947265426,14.6,0/100,2.68,0.018656716417910446

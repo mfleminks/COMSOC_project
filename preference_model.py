@@ -370,8 +370,6 @@ def single_experiment(sim: RankingSimulation, max_moves: int, seed=42):
         repeated += 1
         return nash, nash_drift, repeated, limit_reached, components, distances, edges
 
-    converged = sim.do_better_response(max_moves, verbose=False)
-
     if not converged: # no best response found within limit
         limit_reached += 1
         return nash, nash_drift, repeated, limit_reached, components, distances, edges
@@ -412,7 +410,7 @@ def run_experiments(
         max_moves: int,
         seeds: list[int],
         output_dir="experimental_results/preferences",
-        output_file="results.csv",
+        output_file="euclidian_correct_distance.csv",
         pref_sampler='euclid',
         mallows_phi=[.2]
 ):
@@ -463,6 +461,7 @@ def run_experiments(
             "sampler":                      pref_sampler,
             "phi":                          phi,
             "n":                            voter_count,
+            "m":                            alternative_count,
             "max_moves":                    max_moves,
             "max_tolerance":                max_tolerance,
             "repeated_profiles":            repeated,
@@ -474,7 +473,6 @@ def run_experiments(
             "limit_reached":                limit_reached,
             "avg_components":               components / nash           if nash else None,
             "avg_drifters_per_component":   len(distances) / components if components else None,
-            # nog meer?
         })
 
         print(f"({seed = }) n={voter_count}, m={alternative_count}, {phi=}, tolerance=[0 -- {max_tolerance:.2f}]: {nash}/{num_instances} have NE, {nash_drift}/{nash} have drift")
@@ -523,9 +521,9 @@ def main():
     output_group.add_argument('--output-dir', type=str, default='experimental_results/preferences')
 
     param_group = parser.add_argument_group('parameter space')
-    param_group.add_argument('--voter-count', type=int, nargs='+', default=[10, 20, 50, 100, 200])
+    param_group.add_argument('--voter-count', type=int, nargs='+', default=[25, 50, 50, 75, 100, 125])
     param_group.add_argument('--alternative-count', type=int, nargs='+', default=[2, 3, 4, 5, 10, 20])
-    param_group.add_argument('--max-tolerance-frac', type=float, nargs='+', default=np.linspace(.05, .75, 15))
+    param_group.add_argument('--max-tolerance-frac', type=float, nargs='+', default=[0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.75])
     param_group.add_argument('--pref-sampler', type=str, choices=['euclid', 'mallows', 'bimodal_mallows', 'impartial'], default='euclid')
     param_group.add_argument('--mallows-phi', type=float, nargs='+', default=[.2])
 
