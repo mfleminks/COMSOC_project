@@ -96,8 +96,17 @@ class MallowsGenerator(PreferenceGenerator):
     def generate(self, voter):
         central_vote_idx = np.random.choice(len(self.central_votes), p=self.central_vote_probabilities)
 
-        # return [self.alternatives[i] for i in self.preferences[voter]]
-        return [self.alternatives[i] for i in ps.ordinal.mallows(1, len(self.alternatives), self.dispersion_coefficient, central_vote=self.central_votes[central_vote_idx])]
+        return ps.ordinal.mallows(1, len(self.alternatives), self.dispersion_coefficient, central_vote=self.central_votes[central_vote_idx])[0]
+
+
+class BimodalMallows(MallowsGenerator):
+    def __init__(self, voters: list, alternatives: list, dispersion_coefficient: float) -> None:
+        super().__init__(
+            voters,
+            alternatives,
+            dispersion_coefficient,
+            central_votes=[alternatives, alternatives[::-1]],
+        )
 
 
 def kt_distance(pref1, pref2):
@@ -123,7 +132,8 @@ class RankingSimulation:
                  num_alternatives: int,
                  pref_distr: type[PreferenceGenerator],
                  distance_metric=kt_distance,
-                 tolerance_distr=sp.stats.uniform
+                 tolerance_distr=sp.stats.uniform,
+                 pref_distr_kwargs={}
     ) -> None:
         self.num_voters = num_voters
         self.num_alternatives = num_alternatives
@@ -133,7 +143,7 @@ class RankingSimulation:
         self.pref_distr = pref_distr
         self.distance_metric = distance_metric
 
-        self.preference_generator = pref_distr(self.voters, self.alternatives)
+        self.preference_generator = pref_distr(self.voters, self.alternatives, **pref_distr_kwargs)
         self.set_preferences()
 
         self.calc_voter_distances()
@@ -378,6 +388,14 @@ def single_experiment(sim: RankingSimulation, max_moves: int, seed=42):
     return nash, nash_drift, repeated, limit_reached, components, distances, edges
 
 
+SAMPLERS = {
+    'euclid': EuclidianGenerator,
+    'impartial': ICGenerator,
+    'mallows': MallowsGenerator,
+    'bimodal_mallows': BimodalMallows,
+}
+
+
 def run_experiments(
         voter_counts: list[int],
         alternative_counts: list[int],
@@ -387,12 +405,14 @@ def run_experiments(
         seeds: list[int],
         output_dir="experimental_results/preferences",
         output_file="results.csv",
+        pref_sampler='euclid',
+        mallows_phi=[.2]
 ):
     rows = []
 
     worker_seeds = count(1)
 
-    for seed, voter_count, alternative_count, max_tolerance_frac in product(seeds, voter_counts, alternative_counts, max_tolerance_fracs):
+    for seed, voter_count, alternative_count, max_tolerance_frac, phi in product(seeds, voter_counts, alternative_counts, max_tolerance_fracs, mallows_phi):
         np.random.seed(seed)
 
         max_kt_dist = alternative_count * (alternative_count - 1) / 2
@@ -401,6 +421,7 @@ def run_experiments(
             # Nothing interesting to be found here
             continue
         tolerance_distr = sp.stats.uniform(scale=max_tolerance)
+        pref_distr_kwargs = {'dispersion_coefficient': phi} if 'mallows' in pref_sampler else {}
 
         nash, nash_drift, repeated, limit_reached, components = 0, 0, 0, 0, 0
         distances = []
@@ -410,8 +431,9 @@ def run_experiments(
             RankingSimulation(
                 num_voters=voter_count,
                 num_alternatives=alternative_count,
-                pref_distr=EuclidianGenerator,
-                tolerance_distr=tolerance_distr
+                pref_distr=SAMPLERS[pref_sampler],
+                tolerance_distr=tolerance_distr,
+                pref_distr_kwargs=pref_distr_kwargs,
             ) for _ in range(num_instances)
         ]
 
@@ -430,6 +452,8 @@ def run_experiments(
 
         rows.append({
             "seed":                         seed,
+            "sampler":                      pref_sampler,
+            "phi":                          phi,
             "n":                            voter_count,
             "max_moves":                    max_moves,
             "max_tolerance":                max_tolerance,
@@ -445,7 +469,7 @@ def run_experiments(
             # nog meer?
         })
 
-        print(f"({seed = }) n={voter_count}, m={alternative_count}, tolerance=[0 -- {max_tolerance:.2f}]: {nash}/{num_instances} have NE, {nash_drift}/{nash} have drift")
+        print(f"({seed = }) n={voter_count}, m={alternative_count}, {phi=}, tolerance=[0 -- {max_tolerance:.2f}]: {nash}/{num_instances} have NE, {nash_drift}/{nash} have drift")
 
     output = Path(output_dir) / output_file
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -494,6 +518,8 @@ def main():
     param_group.add_argument('--voter-count', type=int, nargs='+', default=[10, 20, 50, 100, 200])
     param_group.add_argument('--alternative-count', type=int, nargs='+', default=[2, 3, 4, 5, 10, 20])
     param_group.add_argument('--max-tolerance-frac', type=float, nargs='+', default=np.linspace(.05, .75, 15))
+    param_group.add_argument('--pref-sampler', type=str, choices=['euclid', 'mallows', 'bimodal_mallows', 'impartial'], default='euclid')
+    param_group.add_argument('--mallows-phi', type=float, nargs='+', default=[.2])
 
     experiment_group = parser.add_argument_group('experiments')
     experiment_group.add_argument('--num-instances', type=int, default=100)
@@ -512,6 +538,9 @@ def main():
         seeds = args.seeds,
         output_dir=args.output_dir,
         output_file=args.output_file,
+        # Prevent additional loops if multiple phi values are accidentally given for a different sampler
+        mallows_phi=args.mallows_phi if 'mallows' in args.pref_sampler else [.2],
+        pref_sampler=args.pref_sampler,
     )
 
 
