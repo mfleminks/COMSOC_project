@@ -327,6 +327,7 @@ class RankingSimulation:
     def preference_drift(self, voter):
         """
         Whenever there exists a chain whose farthest delegate is closer than the current chain's farthest delegate.
+        - if both chains are already within tolerance, not considered drift
         """
         current_chain = self.delegation_chains[voter]
         current_max_distance = max(self.voter_distance(voter, delegate) for delegate in current_chain)
@@ -336,8 +337,9 @@ class RankingSimulation:
                 continue
 
             alternative_max_distance = max(self.voter_distance(voter, delegate) for delegate in chain)
-            # only based on distance now
-            if alternative_max_distance < current_max_distance:
+            # not drift if both chains are already within tolerance
+            if (alternative_max_distance < current_max_distance
+                and current_max_distance > self.tolerances[voter]):
                 return True
 
         return False
